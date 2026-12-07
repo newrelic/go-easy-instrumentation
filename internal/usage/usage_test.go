@@ -225,7 +225,7 @@ func TestSend(t *testing.T) {
 	}))
 	defer server.Close()
 
-	t.Setenv(endpointEnvVar, server.URL)
+	setEndpoint(t, server.URL)
 
 	runID, err := Send(RunData{
 		AddedImports:   []string{"github.com/newrelic/go-agent/v3/integrations/nrgin"},
@@ -259,7 +259,7 @@ func TestSendReturnsErrorOnNon200(t *testing.T) {
 	}))
 	defer server.Close()
 
-	t.Setenv(endpointEnvVar, server.URL)
+	setEndpoint(t, server.URL)
 
 	_, err := Send(RunData{})
 	assert.ErrorContains(t, err, "503")
@@ -269,14 +269,32 @@ func TestSendReturnsErrorOnNon200(t *testing.T) {
 // endpoint must produce an error to discard, not a panic.
 func TestSendReturnsErrorWhenUnreachable(t *testing.T) {
 	// Port 1 is reserved and refuses connections immediately.
-	t.Setenv(endpointEnvVar, "http://127.0.0.1:1/usage")
+	setEndpoint(t, "http://127.0.0.1:1/usage")
 
 	runID, err := Send(RunData{})
 	assert.Error(t, err)
 	assert.NotEmpty(t, runID, "the run ID is returned even on failure, for logging")
 }
 
+// setEndpoint stands in for the build-time -X flag for the duration of a test.
+func setEndpoint(t *testing.T, url string) {
+	t.Helper()
+	previous := usageEndpoint
+	usageEndpoint = url
+	t.Cleanup(func() { usageEndpoint = previous })
+}
+
+func TestSendWithoutEndpoint(t *testing.T) {
+	setEndpoint(t, "")
+
+	runID, err := Send(RunData{})
+	assert.ErrorContains(t, err, "no usage endpoint")
+	assert.NotEmpty(t, runID)
+}
+
 func TestEnabled(t *testing.T) {
+	setEndpoint(t, "http://example.invalid/usage")
+
 	tests := []struct {
 		name  string
 		value string
@@ -306,11 +324,20 @@ func TestEnabled(t *testing.T) {
 	}
 }
 
-func TestEndpointDefaultsToStaging(t *testing.T) {
-	assert.Equal(t, stagingEndpoint, endpoint())
+// TestEndpointEmptyInSource guards against a URL being committed: the endpoint
+// must only ever come from the build.
+func TestEndpointEmptyInSource(t *testing.T) {
+	assert.Empty(t, usageEndpoint)
+	assert.Empty(t, endpoint())
+}
 
-	t.Setenv(endpointEnvVar, "http://example.invalid/usage")
-	assert.Equal(t, "http://example.invalid/usage", endpoint())
+// TestEnabledWithoutEndpoint checks that a build with no endpoint never reports,
+// even when the user has explicitly turned reporting on.
+func TestEnabledWithoutEndpoint(t *testing.T) {
+	setEndpoint(t, "")
+	t.Setenv(enabledEnvVar, "true")
+
+	assert.False(t, Enabled())
 }
 
 func TestVersionFromBuildInfo(t *testing.T) {

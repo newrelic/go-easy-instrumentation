@@ -2,8 +2,10 @@
 // to New Relic.
 //
 // The payload is posted to an unauthenticated endpoint on help-agnostic-service,
-// which records it as a New Relic custom event using its own agent. This tool
-// therefore holds no license key and no credential of any kind. The payload
+// whose URL is set at build time (see usageEndpoint); a build without one
+// reports nothing. The service records it as a New Relic custom event using its
+// own agent, so this tool holds no license key and no credential of any kind.
+// The payload
 // shape and the request headers match newrelic-diagnostics-cli, because the same
 // endpoint serves both tools.
 //
@@ -19,6 +21,7 @@ package usage
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -200,12 +203,17 @@ type rpmApp struct {
 func Send(data RunData) (string, error) {
 	runID := newRunID()
 
+	url := endpoint()
+	if url == "" {
+		return runID, errors.New("no usage endpoint configured for this build")
+	}
+
 	body, err := json.Marshal(preparePayload(data, runID))
 	if err != nil {
 		return runID, fmt.Errorf("marshaling usage payload: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, endpoint(), bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return runID, fmt.Errorf("building usage request: %w", err)
 	}
