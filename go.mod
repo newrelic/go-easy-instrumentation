@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/charmbracelet/bubbles v0.21.0
 	github.com/charmbracelet/bubbletea v1.3.10
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/dave/dst v0.27.3
 	github.com/newrelic/go-agent/v3 v3.43.3
 	github.com/sourcegraph/go-diff-patch v0.0.0-20240223163233-798fd1e94a8e
