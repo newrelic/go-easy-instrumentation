@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 
@@ -14,6 +13,7 @@ import (
 	"github.com/dave/dst/decorator/resolver/gopackages"
 	"github.com/dave/dst/dstutil"
 	"github.com/newrelic/go-easy-instrumentation/internal/codegen"
+	"github.com/newrelic/go-easy-instrumentation/internal/comment"
 	"github.com/newrelic/go-easy-instrumentation/internal/util"
 	"github.com/newrelic/go-easy-instrumentation/parser/errorcache"
 	"github.com/newrelic/go-easy-instrumentation/parser/facts"
@@ -51,6 +51,7 @@ type InstrumentationManager struct {
 	errorCache        errorcache.ErrorCache             // stores error handling status for functions
 	transactionCache  transactioncache.TransactionCache // stores transaction status for functions
 	setupFunc         *dst.FuncDecl
+	runCommand        commandRunner // runs the go commands that add required modules; nil runs them with os/exec
 }
 
 // PackageManager contains state relevant to tracing within a single package.
@@ -481,28 +482,23 @@ func (m *InstrumentationManager) WriteDiff(onProgress func(string)) error {
 }
 
 func (m *InstrumentationManager) AddRequiredModules() error {
+	run := m.runCommand
+	if run == nil {
+		run = execCommand
+	}
+
+	var pinned []*pinnedModule
 	for _, state := range m.packages {
 		if util.IsTestPackage(state.pkg) {
 			continue
 		}
-		wd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("failed to get working directory: %v", err)
-		}
 
-		// change to the directory of the package being traced so that go get adds dependencies to the right place
-		if state.pkg.Dir != "" {
-			defer func() {
-				err := os.Chdir(wd)
-				if err != nil {
-					log.Printf("error changing back to working directory: %v", err)
-				}
-			}()
-
-			err = os.Chdir(state.pkg.Dir)
-			if err != nil {
-				return err
-			}
+		// run the go commands in the directory of the package being traced so
+		// that go get adds dependencies to the right go.mod; an empty Dir runs
+		// them in the current working directory
+		dir := state.pkg.Dir
+		debugf := func(format string, args ...any) {
+			comment.Debug(state.pkg, nil, fmt.Sprintf(format, args...))
 		}
 
 		added := false
@@ -511,18 +507,24 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 				continue
 			}
 
-			goGet := exec.Command("go", "get", module)
-			err := goGet.Run()
+			p, err := goGet(run, dir, module, debugf)
 			if err != nil {
-				return fmt.Errorf("failed to execute \"%s\": %v", goGet.String(), err)
+				return err
+			}
+			if p != nil {
+				pinned = append(pinned, p)
 			}
 
 			added = true
 		}
 
 		if added {
-			completeGoSum(state.pkg.Dir)
+			completeGoSum(run, dir)
 		}
+	}
+
+	if len(pinned) > 0 {
+		log.Print(pinnedModulesWarning(pinned))
 	}
 
 	return nil
@@ -544,10 +546,8 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 //
 // Failure is not fatal: an incomplete go.sum is worth a warning, not worth
 // discarding instrumentation the user asked for.
-func completeGoSum(dir string) {
-	goModDownload := exec.Command("go", "mod", "download", "all")
-
-	if out, err := goModDownload.CombinedOutput(); err != nil {
+func completeGoSum(run commandRunner, dir string) {
+	if out, err := run(dir, "go", "mod", "download", "all"); err != nil {
 		log.Printf("could not complete go.sum in %s; the instrumented code may need \"go mod tidy\" before it builds: %v: %s", dir, err, out)
 	}
 }
