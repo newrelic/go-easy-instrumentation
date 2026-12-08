@@ -17,8 +17,8 @@ const (
 	// NrpqImportPath is the import path for the New Relic nrpq PostgreSQL driver wrapper.
 	NrpqImportPath = "github.com/newrelic/go-agent/v3/integrations/nrpq"
 
-	postgresDriver = `"postgres"`
-	nrpqDriver     = `"nrpq"`
+	postgresDriver   = `"postgres"`
+	nrpostgresDriver = `"nrpostgres"` // the driver nrpq registers
 )
 
 // driverState classifies what we found at a `sql.Open(...)` site.
@@ -27,7 +27,7 @@ type driverState int
 const (
 	driverNone        driverState = iota // not a sql.Open call we recognize
 	driverPostgres                       // sql.Open("postgres", ...) — needs swapping
-	driverAlreadyNRPQ                    // sql.Open("nrpq", ...) — already instrumented, skip
+	driverAlreadyNRPQ                    // sql.Open("nrpostgres", ...) — already instrumented, skip
 )
 
 // pqOpenScan is the result of a single pass over a function body looking for the postgres open.
@@ -39,7 +39,7 @@ type pqOpenScan struct {
 }
 
 // scanForPostgresOpen walks body and returns the first sql.Open call whose driver string is
-// either "postgres" (instrumentable) or "nrpq" (already instrumented). The result distinguishes
+// either "postgres" (instrumentable) or "nrpostgres" (already instrumented). The result distinguishes
 // the two states so callers can early-return on either.
 func scanForPostgresOpen(body *dst.BlockStmt) pqOpenScan {
 	if body == nil {
@@ -51,7 +51,7 @@ func scanForPostgresOpen(body *dst.BlockStmt) pqOpenScan {
 			continue
 		}
 		switch driverArg.Value {
-		case nrpqDriver:
+		case nrpostgresDriver:
 			return pqOpenScan{state: driverAlreadyNRPQ, index: i, dbVar: dbVar, driverArg: driverArg}
 		case postgresDriver:
 			return pqOpenScan{state: driverPostgres, index: i, dbVar: dbVar, driverArg: driverArg}
@@ -102,7 +102,7 @@ func findSQLExecutionStatement(stmts []dst.Stmt, dbName string, startIndex int) 
 }
 
 // InstrumentPQHandler instruments PostgreSQL database operations by swapping the driver name to
-// "nrpq" and, when both the open and a SQL execution call live in the same function body, also
+// "nrpostgres" and, when both the open and a SQL execution call live in the same function body, also
 // wrapping the execution with a New Relic transaction. The driver swap runs in any function
 // (named or literal); the transaction wrap only runs in main, where the agent variable is in
 // scope.
@@ -129,7 +129,7 @@ func InstrumentPQHandler(manager *parser.InstrumentationManager, c *dstutil.Curs
 		return
 	}
 
-	scan.driverArg.Value = nrpqDriver
+	scan.driverArg.Value = nrpostgresDriver
 	swapLibpqImportInPackage(manager)
 
 	// Transaction wrap only runs in main (agent variable is in scope) and requires a usable
