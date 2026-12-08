@@ -20,7 +20,7 @@
  
  	db, err := sql.Open("mysql", "root@/information_schema")
  	if err != nil {
-@@ -24,4 +23,6 @@
+@@ -24,4 +30,6 @@
  	row.Scan(&count)
  
  	fmt.Println("number of tables in information_schema", count)

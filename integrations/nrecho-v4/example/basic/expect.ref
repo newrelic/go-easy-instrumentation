@@ -50,7 +50,7 @@
  		user := c.Param("name")
  		value, ok := db[user]
  		if ok {
-@@ -31,4 +34,6 @@
+@@ -31,4 +54,6 @@
  	})
  
  	e.Start(":8080")
