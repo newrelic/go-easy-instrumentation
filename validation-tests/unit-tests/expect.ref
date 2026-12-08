@@ -274,7 +274,7 @@
  	defer func() {
  		if r := recover(); r != nil {
  			fmt.Println("Recovered in UnrulyFunction", r)
-@@ -31,20 +28,38 @@
+@@ -31,20 +45,38 @@
  	}()
  
  	if a == "" {
@@ -318,7 +318,7 @@
  	}
  
  	return result, nil
-@@ -52,6 +58,9 @@
+@@ -52,6 +84,9 @@
  
  // CrazyFunction is another complex function to test DST code
  func CrazyFunction(a string, b int, c []string, d map[string]int, e struct{ X, Y int }, ctx context.Context) (string, error) {
@@ -328,7 +328,7 @@
  	defer func() {
  		if r := recover(); r != nil {
  			fmt.Println("Recovered in CrazyFunction", r)
-@@ -59,39 +68,75 @@
+@@ -59,39 +94,75 @@
  	}()
  
  	if a == "" {
@@ -479,7 +479,7 @@
  		return "Error decoding secret: " + err.Error()
  	}
  	// Return the decoded string
-@@ -26,7 +21,9 @@
+@@ -26,7 +31,9 @@
  	child *Child // Embedding Child struct to demonstrate composition
  }
  
@@ -490,7 +490,7 @@
  	return &Counter{
  		name:  name,
  		count: 0, // Initialize count to 0
-@@ -44,7 +41,9 @@
+@@ -44,7 +51,9 @@
  	return e.count
  }
  
@@ -500,4 +500,4 @@
 +
  	return e.child
  }
-
+ 

@@ -26,7 +26,7 @@
  	if err != nil {
  		panic(err)
  	}
-@@ -23,4 +24,6 @@
+@@ -23,4 +32,6 @@
  		panic(err)
  	}
  	fmt.Println(version)

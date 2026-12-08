@@ -37,7 +37,7 @@
  		panic(err)
  	}
  	for {
-@@ -32,6 +26,7 @@
+@@ -32,6 +42,7 @@
  			break
  		}
  		if err != nil {
@@ -45,7 +45,7 @@
  			panic(err)
  		}
  		fmt.Println(msg.Text)
-@@ -39,12 +34,17 @@
+@@ -39,12 +50,17 @@
  }
  
  func doStreamUnary(ctx context.Context, client sampleapp.SampleApplicationClient) {
@@ -63,7 +63,7 @@
  			if err == io.EOF {
  				break
  			}
-@@ -53,18 +47,25 @@
+@@ -53,18 +69,25 @@
  	}
  	msg, err := stream.CloseAndRecv()
  	if err != nil {
@@ -90,7 +90,7 @@
  		for {
  			msg, err := stream.Recv()
  			if err == io.EOF {
-@@ -72,13 +62,15 @@
+@@ -72,13 +95,15 @@
  				return
  			}
  			if err != nil {
@@ -107,7 +107,7 @@
  			panic(err)
  		}
  	}
-@@ -87,6 +73,9 @@
+@@ -87,6 +112,9 @@
  }
  
  func doClientCalls(ctx context.Context, client sampleapp.SampleApplicationClient) {
@@ -117,7 +117,7 @@
  	doUnaryUnary(ctx, client)
  	doUnaryStream(ctx, client)
  	doStreamUnary(ctx, client)
-@@ -94,8 +83,15 @@
+@@ -94,8 +122,15 @@
  }
  
  func main() {
@@ -133,7 +133,7 @@
  	)
  	if err != nil {
  		panic(err)
-@@ -105,5 +99,9 @@
+@@ -105,5 +140,9 @@
  	client := sampleapp.NewSampleApplicationClient(conn)
  	ctx := context.Background()
  
@@ -162,7 +162,7 @@
  	"google.golang.org/grpc"
  )
  
-@@ -20,18 +17,31 @@
+@@ -20,18 +21,31 @@
  
  // processMessage processes each incoming Message.
  func processMessage(ctx context.Context, msg *sampleapp.Message) error {
@@ -197,7 +197,7 @@
  	}
  
  	return message, nil
-@@ -39,19 +40,25 @@
+@@ -39,19 +53,25 @@
  
  // DoUnaryUnary is a unary request, unary response method.
  func (s *Server) DoUnaryUnary(ctx context.Context, msg *sampleapp.Message) (*sampleapp.Message, error) {
@@ -225,7 +225,7 @@
  			return err
  		}
  	}
-@@ -60,41 +56,65 @@
+@@ -60,41 +80,65 @@
  
  // DoStreamUnary is a stream request, unary response method.
  func (s *Server) DoStreamUnary(stream sampleapp.SampleApplication_DoStreamUnaryServer) error {

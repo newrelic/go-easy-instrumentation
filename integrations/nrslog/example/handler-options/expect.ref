@@ -19,7 +19,7 @@
  	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
  		Level:     slog.LevelDebug,
  		AddSource: true,
-@@ -18,7 +24,11 @@
+@@ -18,7 +27,11 @@
  		},
  	})
  
