@@ -488,6 +488,10 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 	}
 
 	var pinned []*pinnedModule
+	// added records the import paths already added to the go.mod of each
+	// module root, so that the packages of a module do not each repeat the go
+	// commands, which query the module proxy, for the same import path
+	added := map[string]bool{}
 	for _, state := range m.packages {
 		if util.IsTestPackage(state.pkg) {
 			continue
@@ -501,9 +505,11 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 			comment.Debug(state.pkg, nil, fmt.Sprintf(format, args...))
 		}
 
-		added := false
+		root := moduleRoot(dir)
+		addedHere := false
 		for module := range state.importsAdded {
-			if module == "" {
+			key := root + "\x00" + module
+			if module == "" || added[key] {
 				continue
 			}
 
@@ -515,10 +521,11 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 				pinned = append(pinned, p)
 			}
 
-			added = true
+			added[key] = true
+			addedHere = true
 		}
 
-		if added {
+		if addedHere {
 			completeGoSum(run, dir)
 		}
 	}

@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // commandRunner runs an external command in dir and returns its combined
@@ -42,12 +45,18 @@ type pinnedModule struct {
 // for example when proxy.golang.org lists a "+incompatible" version of an old
 // root module that sum.golang.org has no checksum for.
 //
-// goGet then resolves the latest version of the module that provides
-// importPath with "go list -m", which looks up that one module only, and
-// retries once with the version pinned. Checksum verification is left exactly
-// as the user configured it. If the retry fails too, the error of the first
-// attempt is returned, since that is the one the user would see running "go
-// get" themselves.
+// goGet then resolves the version of the module that provides importPath with
+// "go list -m", which looks up that one module only, and retries once with the
+// version pinned. Checksum verification is left exactly as the user configured
+// it. If the retry fails too, the error of the first attempt is returned, since
+// that is the one the user would see running "go get" themselves, followed by
+// a one-line note of why the fallback failed.
+//
+// The retry pins the package, "go get importPath@version", rather than the
+// module: "go get module@version" adds only the requirement of the module, not
+// those of the modules the package imports, which a go.mod at go 1.17 or newer
+// must list, and the instrumented code would then fail to build with "updates
+// to go.mod needed".
 //
 // The returned pinnedModule is non-nil only when the retry was needed and
 // succeeded. debugf receives a description of each fallback step.
@@ -66,33 +75,59 @@ func goGet(run commandRunner, dir, importPath string, debugf func(format string,
 	}
 
 	pinned := fmt.Sprintf("%s@%s", importPath, version)
-	debugf("%s is provided by module %s, latest version %s; retrying with \"go get %s\"", importPath, module, version, pinned)
+	debugf("%s is provided by module %s, version %s; retrying with \"go get %s\"", importPath, module, version, pinned)
 
 	out, err = run(dir, "go", "get", pinned)
 	if err != nil {
 		retryErr := commandError(fmt.Sprintf("go get %s", pinned), out, err)
 		debugf("%v", retryErr)
-		return nil, fmt.Errorf("%w\n(retrying with the version pinned, \"go get %s\", also failed)", firstErr, pinned)
+		return nil, fmt.Errorf("%w\n(retrying with the version pinned, \"go get %s\", also failed: %s)", firstErr, pinned, briefOutput(out, err))
 	}
 
 	return &pinnedModule{importPath: importPath, module: module, version: version}, nil
 }
 
-// latestModuleProviding returns the path and latest version of the module
-// that provides importPath. Candidate module paths are tried from the longest
-// to the shortest, so a nested module wins over the module containing it, as
-// it does for the go command.
+// latestModuleProviding returns the path and version of the module that
+// provides importPath. Candidate module paths are tried from the longest to
+// the shortest, so a nested module wins over the module containing it, as it
+// does for the go command.
+//
+// The version is the one the "upgrade" query resolves to: the latest version,
+// or the version the module already requires when that is newer, so that
+// pinning it never downgrades a requirement.
+//
+// The queries are run with -mod=mod, since the go command refuses to query
+// modules when it loads them from a vendor directory, as it does by default in
+// a module that vendors its dependencies or with GOFLAGS=-mod=vendor. The go
+// command rejects -mod=mod in workspace mode, where the queries are run
+// without it.
 func latestModuleProviding(run commandRunner, dir, importPath string) (string, string, error) {
 	candidates := moduleCandidates(importPath)
 	if len(candidates) == 0 {
 		return "", "", fmt.Errorf("%s is not a module import path", importPath)
 	}
 
+	modFlags := []string{"-mod=mod"}
+	var lastErr error
 	for _, candidate := range candidates {
-		out, err := run(dir, "go", "list", "-m", "-json", candidate+"@latest")
+		query := candidate + "@upgrade"
+		list := func() ([]byte, error) {
+			args := append(append([]string{"list"}, modFlags...), "-m", "-json", query)
+			return run(dir, "go", args...)
+		}
+		out, err := list()
+		if err != nil && len(modFlags) > 0 && bytes.Contains(out, []byte("workspace mode")) {
+			modFlags = nil
+			out, err = list()
+		}
 		if err != nil {
 			// Most candidates are directories inside a module rather than
-			// modules, and fail with "no matching versions".
+			// modules, and fail with "no matching versions". Any other failure,
+			// such as GOPROXY=off or no network, is the likely reason that
+			// no module is found.
+			if !bytes.Contains(out, []byte("no matching versions")) {
+				lastErr = fmt.Errorf("go list -m %s: %s", query, briefOutput(out, err))
+			}
 			continue
 		}
 
@@ -101,16 +136,71 @@ func latestModuleProviding(run commandRunner, dir, importPath string) (string, s
 			Version string
 			Error   *struct{ Err string }
 		}
-		if err := json.Unmarshal(out, &info); err != nil || info.Error != nil || info.Version == "" {
+		if err := json.Unmarshal(out, &info); err != nil {
+			lastErr = fmt.Errorf("go list -m %s: %v", query, err)
 			continue
 		}
-		if !isPathPrefix(info.Path, importPath) {
+		if info.Error != nil {
+			if !strings.Contains(info.Error.Err, "no matching versions") {
+				lastErr = fmt.Errorf("go list -m %s: %s", query, briefOutput([]byte(info.Error.Err), nil))
+			}
+			continue
+		}
+		if info.Version == "" || !isPathPrefix(info.Path, importPath) {
 			continue
 		}
 		return info.Path, info.Version, nil
 	}
 
-	return "", "", fmt.Errorf("no module providing %s was found; tried %s", importPath, strings.Join(candidates, ", "))
+	notFound := fmt.Sprintf("no module providing %s was found; tried %s", importPath, strings.Join(candidates, ", "))
+	if lastErr != nil {
+		return "", "", fmt.Errorf("%s; %w", notFound, lastErr)
+	}
+	return "", "", fmt.Errorf("%s", notFound)
+}
+
+// maxBriefOutput is the most bytes of a command's output briefOutput keeps.
+const maxBriefOutput = 300
+
+// briefOutput returns what a failed command printed on a single line, cut
+// short when it is long, or err when it printed nothing. It describes why the
+// fallback of goGet failed in an error that already holds the full output of
+// the first attempt.
+func briefOutput(out []byte, err error) string {
+	msg := strings.Join(strings.Fields(string(out)), " ")
+	if msg == "" {
+		if err == nil {
+			return "no output"
+		}
+		return err.Error()
+	}
+	if len(msg) > maxBriefOutput {
+		cut := maxBriefOutput
+		for cut > 0 && !utf8.RuneStart(msg[cut]) {
+			cut--
+		}
+		msg = msg[:cut] + "..."
+	}
+	return msg
+}
+
+// moduleRoot returns the directory of the go.mod file that governs dir: dir
+// itself or its closest parent containing one. It returns dir when there is
+// none, and an empty dir, the current working directory, as it is.
+func moduleRoot(dir string) string {
+	if dir == "" {
+		return dir
+	}
+	for d := filepath.Clean(dir); ; {
+		if fi, err := os.Stat(filepath.Join(d, "go.mod")); err == nil && !fi.IsDir() {
+			return d
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return dir
+		}
+		d = parent
+	}
 }
 
 var majorVersionElem = regexp.MustCompile(`^v[2-9][0-9]*$|^v[1-9][0-9]+$`)
