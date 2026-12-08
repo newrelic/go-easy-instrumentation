@@ -471,7 +471,7 @@ func (m *InstrumentationManager) WriteDiff(onProgress func(string)) error {
 
 			defer f.Close()
 
-			patch := godiffpatch.GeneratePatch(diffFileName, string(originalFile), modifiedFile.String())
+			patch := fixHunkHeaders(godiffpatch.GeneratePatch(diffFileName, string(originalFile), modifiedFile.String()))
 			if _, err := f.WriteString(patch); err != nil {
 				return err
 			}
