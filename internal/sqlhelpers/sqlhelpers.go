@@ -13,7 +13,7 @@ const SQLImportPath = "database/sql"
 
 // DetectSQLOpen recognizes `varName, err := sql.Open(<driver>, <connStr>)` and returns the
 // LHS variable name plus a pointer to the driver-name BasicLit. Callers can mutate the returned
-// BasicLit's Value to swap drivers in place (e.g. `"postgres"` -> `"nrpq"`). If the statement
+// BasicLit's Value to swap drivers in place (e.g. `"postgres"` -> `"nrpostgres"`). If the statement
 // is not a sql.Open call the returned varName is "" and driverArg is nil.
 //
 // A varName of "_" (blank identifier) is returned as-is — the open is still a real
