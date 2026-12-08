@@ -52,7 +52,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://postgres:password@localhost/postgres?sslmode=disable")
+	db, err := sql.Open("nrpostgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
 	if err != nil {
 		panic(err)
 	}
@@ -103,7 +103,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://postgres:password@localhost/postgres?sslmode=disable")
+	db, err := sql.Open("nrpostgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
 	if err != nil {
 		panic(err)
 	}
@@ -149,7 +149,7 @@ import (
 )
 
 func initDB() (*sql.DB, error) {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	return db, err
 }
 
@@ -172,7 +172,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
@@ -187,7 +187,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
@@ -219,7 +219,7 @@ import (
 )
 
 func main() {
-	_, err := sql.Open("nrpq", "postgres://localhost/x")
+	_, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
@@ -304,7 +304,7 @@ func TestScanForPostgresOpen(t *testing.T) {
 		},
 		{
 			name:      "nrpq driver detected as already instrumented",
-			body:      &dst.BlockStmt{List: []dst.Stmt{openStmt(`"nrpq"`)}},
+			body:      &dst.BlockStmt{List: []dst.Stmt{openStmt(`"nrpostgres"`)}},
 			wantState: driverAlreadyNRPQ,
 			wantVar:   "db",
 		},
@@ -317,7 +317,7 @@ func TestScanForPostgresOpen(t *testing.T) {
 			name: "first match wins (postgres before nrpq)",
 			body: &dst.BlockStmt{List: []dst.Stmt{
 				openStmt(`"postgres"`),
-				openStmt(`"nrpq"`),
+				openStmt(`"nrpostgres"`),
 			}},
 			wantState: driverPostgres,
 		},
