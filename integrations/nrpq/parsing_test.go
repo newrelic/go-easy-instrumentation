@@ -52,7 +52,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://postgres:password@localhost/postgres?sslmode=disable")
+	db, err := sql.Open("nrpostgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
 	if err != nil {
 		panic(err)
 	}
@@ -103,7 +103,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://postgres:password@localhost/postgres?sslmode=disable")
+	db, err := sql.Open("nrpostgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
 	if err != nil {
 		panic(err)
 	}
@@ -149,7 +149,7 @@ import (
 )
 
 func initDB() (*sql.DB, error) {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	return db, err
 }
 
@@ -172,7 +172,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
@@ -187,7 +187,7 @@ import (
 )
 
 func main() {
-	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
@@ -219,10 +219,84 @@ import (
 )
 
 func main() {
-	_, err := sql.Open("nrpq", "postgres://localhost/x")
+	_, err := sql.Open("nrpostgres", "postgres://localhost/x")
 	if err != nil {
 		panic(err)
 	}
+}
+`,
+		},
+		{
+			name: "lib/pq imported by another package: blank nrpq import added",
+			code: `package main
+
+import "database/sql"
+
+func initDB() (*sql.DB, error) {
+	db, err := sql.Open("postgres", "postgres://localhost/x")
+	return db, err
+}
+
+func main() {
+	db, _ := initDB()
+	_ = db
+}
+`,
+			expect: `package main
+
+import (
+	"database/sql"
+
+	_ "github.com/newrelic/go-agent/v3/integrations/nrpq"
+)
+
+func initDB() (*sql.DB, error) {
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
+	return db, err
+}
+
+func main() {
+	db, _ := initDB()
+	_ = db
+}
+`,
+		},
+		{
+			name: "driver name nrpq written by v1.3.0 is changed to nrpostgres",
+			code: `package main
+
+import (
+	"database/sql"
+	_ "github.com/newrelic/go-agent/v3/integrations/nrpq"
+)
+
+func initDB() (*sql.DB, error) {
+	db, err := sql.Open("nrpq", "postgres://localhost/x")
+	return db, err
+}
+
+func main() {
+	db, _ := initDB()
+	_ = db
+}
+`,
+			expect: `package main
+
+import (
+	"database/sql"
+	_ "github.com/newrelic/go-agent/v3/integrations/nrpq"
+)
+
+func initDB() (*sql.DB, error) {
+	// NR INFO: the driver name "nrpq" was changed to "nrpostgres", the name the nrpq driver is registered under.
+	// No driver is registered as "nrpq", so sql.Open failed with: sql: unknown driver "nrpq".
+	db, err := sql.Open("nrpostgres", "postgres://localhost/x")
+	return db, err
+}
+
+func main() {
+	db, _ := initDB()
+	_ = db
 }
 `,
 		},
@@ -304,8 +378,14 @@ func TestScanForPostgresOpen(t *testing.T) {
 		},
 		{
 			name:      "nrpq driver detected as already instrumented",
-			body:      &dst.BlockStmt{List: []dst.Stmt{openStmt(`"nrpq"`)}},
+			body:      &dst.BlockStmt{List: []dst.Stmt{openStmt(`"nrpostgres"`)}},
 			wantState: driverAlreadyNRPQ,
+			wantVar:   "db",
+		},
+		{
+			name:      "nrpq driver written by v1.3.0 detected as legacy",
+			body:      &dst.BlockStmt{List: []dst.Stmt{openStmt(`"nrpq"`)}},
+			wantState: driverLegacyNRPQ,
 			wantVar:   "db",
 		},
 		{
@@ -317,7 +397,7 @@ func TestScanForPostgresOpen(t *testing.T) {
 			name: "first match wins (postgres before nrpq)",
 			body: &dst.BlockStmt{List: []dst.Stmt{
 				openStmt(`"postgres"`),
-				openStmt(`"nrpq"`),
+				openStmt(`"nrpostgres"`),
 			}},
 			wantState: driverPostgres,
 		},

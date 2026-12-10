@@ -2,11 +2,16 @@ package nrpq
 
 import (
 	"fmt"
+	"go/token"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/dave/dst"
+	"github.com/dave/dst/decorator"
 	"github.com/dave/dst/dstutil"
 	"github.com/newrelic/go-easy-instrumentation/internal/codegen"
+	"github.com/newrelic/go-easy-instrumentation/internal/comment"
 	"github.com/newrelic/go-easy-instrumentation/internal/sqlhelpers"
 	"github.com/newrelic/go-easy-instrumentation/parser"
 )
@@ -18,7 +23,12 @@ const (
 	NrpqImportPath = "github.com/newrelic/go-agent/v3/integrations/nrpq"
 
 	postgresDriver = `"postgres"`
-	nrpqDriver     = `"nrpq"`
+	// nrpostgresDriver is the driver nrpq registers, in the init function of
+	// https://github.com/newrelic/go-agent/blob/master/v3/integrations/nrpq/nrpq.go.
+	nrpostgresDriver = `"nrpostgres"`
+	// legacyNRPQDriver is the driver name v1.3.0 of this tool wrote in place of "postgres". No
+	// driver is registered under it, so sql.Open fails with `sql: unknown driver "nrpq"`.
+	legacyNRPQDriver = `"nrpq"`
 )
 
 // driverState classifies what we found at a `sql.Open(...)` site.
@@ -27,7 +37,8 @@ type driverState int
 const (
 	driverNone        driverState = iota // not a sql.Open call we recognize
 	driverPostgres                       // sql.Open("postgres", ...) — needs swapping
-	driverAlreadyNRPQ                    // sql.Open("nrpq", ...) — already instrumented, skip
+	driverAlreadyNRPQ                    // sql.Open("nrpostgres", ...) — already instrumented, skip
+	driverLegacyNRPQ                     // sql.Open("nrpq", ...) — written by v1.3.0 of this tool, needs fixing
 )
 
 // pqOpenScan is the result of a single pass over a function body looking for the postgres open.
@@ -39,8 +50,8 @@ type pqOpenScan struct {
 }
 
 // scanForPostgresOpen walks body and returns the first sql.Open call whose driver string is
-// either "postgres" (instrumentable) or "nrpq" (already instrumented). The result distinguishes
-// the two states so callers can early-return on either.
+// "postgres" (instrumentable), "nrpostgres" (already instrumented) or "nrpq" (the unregistered name
+// v1.3.0 of this tool wrote). The result distinguishes the states so callers can act on each.
 func scanForPostgresOpen(body *dst.BlockStmt) pqOpenScan {
 	if body == nil {
 		return pqOpenScan{state: driverNone, index: -1}
@@ -51,35 +62,95 @@ func scanForPostgresOpen(body *dst.BlockStmt) pqOpenScan {
 			continue
 		}
 		switch driverArg.Value {
-		case nrpqDriver:
+		case nrpostgresDriver:
 			return pqOpenScan{state: driverAlreadyNRPQ, index: i, dbVar: dbVar, driverArg: driverArg}
 		case postgresDriver:
 			return pqOpenScan{state: driverPostgres, index: i, dbVar: dbVar, driverArg: driverArg}
+		case legacyNRPQDriver:
+			return pqOpenScan{state: driverLegacyNRPQ, index: i, dbVar: dbVar, driverArg: driverArg}
 		}
 	}
 	return pqOpenScan{state: driverNone, index: -1}
 }
 
-// swapLibpqImportInPackage finds the blank lib/pq import across all files in the current package
-// and replaces it with the New Relic nrpq driver wrapper.
+// importNrpq makes the package import nrpq, which registers the "nrpostgres" driver, once the driver
+// of a sql.Open call in file was swapped, and records the import so that its module is required.
 //
-// _ "github.com/lib/pq" -> _ "github.com/newrelic/go-agent/v3/integrations/nrpq"
-// TO-DO: In the future, we may want to make this a shared utility in the manager class as we expand our integration library
-func swapLibpqImportInPackage(manager *parser.InstrumentationManager) {
-	pkg := manager.GetDecoratorPackage()
-	if pkg == nil {
-		return
-	}
+// If the package imports nrpq already, nothing else is changed. If it has a blank lib/pq import, that
+// import is replaced, preferably the one in file: nrpq imports lib/pq itself, so "postgres" stays
+// registered for any database still opened with it. Otherwise lib/pq is imported by another package,
+// such as main, and a blank nrpq import is added to file; without it "nrpostgres" would be registered
+// nowhere, and sql.Open would fail at run time with `sql: unknown driver "nrpostgres"`.
+func importNrpq(manager *parser.InstrumentationManager, pkg *decorator.Package, file *dst.File) {
+	manager.AddImport(NrpqImportPath)
 
-	for _, file := range pkg.Syntax {
-		for _, imp := range file.Imports {
-			if imp.Path.Value == `"`+LibpqImportPath+`"` && imp.Name != nil && imp.Name.Name == "_" {
-				imp.Path.Value = `"` + NrpqImportPath + `"`
-				manager.AddImport(NrpqImportPath)
-				break
+	var libpqImport *dst.ImportSpec
+	for _, f := range pkg.Syntax {
+		for _, imp := range f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				continue
+			}
+			if path == NrpqImportPath {
+				return
+			}
+			if path == LibpqImportPath && imp.Name != nil && imp.Name.Name == "_" && (libpqImport == nil || f == file) {
+				libpqImport = imp
 			}
 		}
 	}
+	if libpqImport != nil {
+		libpqImport.Path.Value = strconv.Quote(NrpqImportPath)
+		return
+	}
+	if file != nil {
+		addBlankImport(file, NrpqImportPath)
+	}
+}
+
+// addBlankImport adds `import _ "<path>"` to file, in its first import declaration.
+func addBlankImport(file *dst.File, path string) {
+	spec := &dst.ImportSpec{
+		Name: dst.NewIdent("_"),
+		Path: &dst.BasicLit{Kind: token.STRING, Value: strconv.Quote(path)},
+	}
+	file.Imports = append(file.Imports, spec)
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*dst.GenDecl)
+		if !ok || gen.Tok != token.IMPORT {
+			continue
+		}
+		if len(gen.Specs) == 1 && !gen.Lparen {
+			gen.Lparen, gen.Rparen = true, true
+		}
+		// Join the group of the last import, unless that is the standard library's.
+		spec.Decs.Before = dst.EmptyLine
+		if n := len(gen.Specs); n > 0 {
+			if last, ok := gen.Specs[n-1].(*dst.ImportSpec); ok && strings.Contains(last.Path.Value, ".") {
+				spec.Decs.Before = dst.NewLine
+			}
+		}
+		gen.Specs = append(gen.Specs, spec)
+		return
+	}
+	file.Decls = append([]dst.Decl{&dst.GenDecl{Tok: token.IMPORT, Specs: []dst.Spec{spec}}}, file.Decls...)
+}
+
+// fileOf returns the file of pkg that holds node.
+func fileOf(pkg *decorator.Package, node dst.Node) *dst.File {
+	for _, file := range pkg.Syntax {
+		found := false
+		dst.Inspect(file, func(n dst.Node) bool {
+			if n == node {
+				found = true
+			}
+			return !found
+		})
+		if found {
+			return file
+		}
+	}
+	return nil
 }
 
 // findSQLExecutionStatement scans stmts starting at startIndex for the first SQL execution call
@@ -102,7 +173,7 @@ func findSQLExecutionStatement(stmts []dst.Stmt, dbName string, startIndex int) 
 }
 
 // InstrumentPQHandler instruments PostgreSQL database operations by swapping the driver name to
-// "nrpq" and, when both the open and a SQL execution call live in the same function body, also
+// "nrpostgres" and, when both the open and a SQL execution call live in the same function body, also
 // wrapping the execution with a New Relic transaction. The driver swap runs in any function
 // (named or literal); the transaction wrap only runs in main, where the agent variable is in
 // scope.
@@ -125,12 +196,25 @@ func InstrumentPQHandler(manager *parser.InstrumentationManager, c *dstutil.Curs
 	}
 
 	scan := scanForPostgresOpen(body)
-	if scan.state != driverPostgres {
+	if scan.state != driverPostgres && scan.state != driverLegacyNRPQ {
 		return
 	}
 
-	scan.driverArg.Value = nrpqDriver
-	swapLibpqImportInPackage(manager)
+	pkg := manager.GetDecoratorPackage()
+	if pkg == nil {
+		return
+	}
+	scan.driverArg.Value = nrpostgresDriver
+	importNrpq(manager, pkg, fileOf(pkg, c.Node()))
+
+	// An open with "nrpq" was instrumented by v1.3.0 of this tool, which also wrapped its query in a
+	// transaction; only the driver name needs fixing.
+	if scan.state == driverLegacyNRPQ {
+		comment.Info(pkg, body.List[scan.index], scan.driverArg,
+			`the driver name "nrpq" was changed to "nrpostgres", the name the nrpq driver is registered under.`,
+			`No driver is registered as "nrpq", so sql.Open failed with: sql: unknown driver "nrpq".`)
+		return
+	}
 
 	// Transaction wrap only runs in main (agent variable is in scope) and requires a usable
 	// DB handle (a blank-identifier LHS can't be referenced by a later execution call).
