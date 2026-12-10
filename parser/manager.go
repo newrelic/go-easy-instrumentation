@@ -511,10 +511,8 @@ func (m *InstrumentationManager) AddRequiredModules() error {
 				continue
 			}
 
-			goGet := exec.Command("go", "get", module)
-			err := goGet.Run()
-			if err != nil {
-				return fmt.Errorf("failed to execute \"%s\": %v", goGet.String(), err)
+			if err := goGet(module); err != nil {
+				return err
 			}
 
 			added = true
