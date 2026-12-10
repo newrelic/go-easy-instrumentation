@@ -23,7 +23,7 @@
  	// Set up a local postgres docker container with:
  	// docker run -it -p 5432:5432 -e POSTGRES_PASSWORD=password postgres
 -	db, err := sql.Open("postgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
-+	db, err := sql.Open("nrpq", "postgres://postgres:password@localhost/postgres?sslmode=disable")
++	db, err := sql.Open("nrpostgres", "postgres://postgres:password@localhost/postgres?sslmode=disable")
  	if err != nil {
  		panic(err)
  	}
